@@ -1,20 +1,18 @@
 #include "headers.h"
 
-/* Modify this file as needed*/
-int remainingtime;
-
-int main(int agrc, char * argv[])
-{
+int main(int argc, char * argv[]) {
     initClk();
+    int remainingtime = atoi(argv[1]);
     
-    //TODO it needs to get the remaining time from somewhere
-    //remainingtime = ??;
-    while (remainingtime > 0)
-    {
-        // remainingtime = ??;
+    while (remainingtime > 0) {
+        int start = getClk();
+        // Wait for clock tick
+        while (getClk() == start) {
+            usleep(1000); 
+        }
+        remainingtime--;
     }
     
     destroyClk(false);
-    
     return 0;
 }

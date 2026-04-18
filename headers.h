@@ -1,4 +1,7 @@
-#include <stdio.h>      //if you don't use scanf/printf change this include
+#ifndef HEADERS_H
+#define HEADERS_H
+
+#include <stdio.h>
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <sys/file.h>
@@ -17,30 +20,30 @@ typedef short bool;
 
 #define SHKEY 300
 
+// 1. Process Data Structure (Used by Generator and Scheduler)
+struct ProcessData {
+    int id;
+    int arrival;
+    int runtime;
+    int priority;
+};
 
-///==============================
-//don't mess with this variable//
-int * shmaddr;                 //
-//===============================
+// 2. Message Buffer Structure (Used for IPC)
+struct msgbuff {
+    long mtype;
+    struct ProcessData pProcess;
+};
 
+// Global clock address
+int * shmaddr;
 
-
-int getClk()
-{
+int getClk() {
     return *shmaddr;
 }
 
-
-/*
- * All process call this function at the beginning to establish communication between them and the clock module.
- * Again, remember that the clock is only emulation!
-*/
-void initClk()
-{
+void initClk() {
     int shmid = shmget(SHKEY, 4, 0444);
-    while ((int)shmid == -1)
-    {
-        //Make sure that the clock exists
+    while ((int)shmid == -1) {
         printf("Wait! The clock not initialized yet!\n");
         sleep(1);
         shmid = shmget(SHKEY, 4, 0444);
@@ -48,20 +51,11 @@ void initClk()
     shmaddr = (int *) shmat(shmid, (void *)0, 0);
 }
 
-
-/*
- * All process call this function at the end to release the communication
- * resources between them and the clock module.
- * Again, Remember that the clock is only emulation!
- * Input: terminateAll: a flag to indicate whether that this is the end of simulation.
- *                      It terminates the whole system and releases resources.
-*/
-
-void destroyClk(bool terminateAll)
-{
+void destroyClk(bool terminateAll) {
     shmdt(shmaddr);
-    if (terminateAll)
-    {
+    if (terminateAll) {
         killpg(getpgrp(), SIGINT);
     }
 }
+
+#endif
