@@ -35,10 +35,15 @@ int main(int argc, char * argv[]) {
     }
     fclose(file);
 
-    // 2. Ask user for algorithm
-    int algo;
+    // 2. Ask user for algorithm and parameters
+    int algo, quantum = 0;
     printf("--- OS Process Scheduler ---\n1. HPF\n2. RR\nChoose Algorithm: ");
     if(scanf("%d", &algo) != 1) exit(1);
+    
+    if (algo == 2) {
+        printf("Enter Time Quantum: ");
+        if(scanf("%d", &quantum) != 1) exit(1);
+    }
 
     // 3. Start Clock
     pid_t clk_pid = fork();
@@ -47,19 +52,21 @@ int main(int argc, char * argv[]) {
         exit(1);
     }
 
-    // THE RACE CONDITION FIX: Let the clock set up its shared memory
     sleep(1); 
 
     // 4. Start Scheduler
     pid_t sched_pid = fork();
     if (sched_pid == 0) {
-        char countStr[10];
+        char countStr[10], qStr[10], algoStr[10];
         sprintf(countStr, "%d", count);
-        execl("./scheduler.out", "scheduler.out", countStr, NULL);
+        sprintf(qStr, "%d", quantum);
+        sprintf(algoStr, "%d", algo);
+        // Pass algo, count, and quantum to the scheduler
+        execl("./scheduler.out", "scheduler.out", algoStr, countStr, qStr, NULL);
         exit(1);
     }
 
-    // --- PARENT ONLY BEYOND THIS POINT ---
+    // --- PARENT ---
     initClk(); 
     key_t key_id = ftok("keyfile", 65);
     int msgq_id = msgget(key_id, 0666 | IPC_CREAT);
@@ -73,7 +80,7 @@ int main(int argc, char * argv[]) {
             message.pProcess = pTable[current_p];
             
             if(msgsnd(msgq_id, &message, sizeof(message.pProcess), !IPC_NOWAIT) != -1) {
-                printf("[Generator] Sent Process %d at time %d\n", pTable[current_p].id, getClk());
+                printf("\033[0;36m[Generator]\033[0m Sent Process %d at time %d\n", pTable[current_p].id, getClk());
                 current_p++;
             }
         }
@@ -82,7 +89,8 @@ int main(int argc, char * argv[]) {
 
     int status;
     waitpid(sched_pid, &status, 0); 
-    free(pTable);
+    
+    free(pTable); // Clean memory
     clearResources(0);
     return 0;
 }
