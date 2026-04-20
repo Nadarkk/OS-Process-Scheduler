@@ -1,82 +1,88 @@
 #include "headers.h"
 
-void clearResources(int);
-int msgq_id;
-int clk_pid, scheduler_pid;
+void clearResources(int signum) {
+    key_t key_id = ftok("keyfile", 65);
+    int msgq_id = msgget(key_id, 0666 | IPC_CREAT);
+    msgctl(msgq_id, IPC_RMID, (struct msqid_ds *)0);
+    destroyClk(true);
+    exit(0);
+}
 
 int main(int argc, char * argv[]) {
     signal(SIGINT, clearResources);
-    
-    // 1. Read processes.txt
-    FILE *file = fopen("processes.txt", "r");
-    if (file == NULL) { perror("Error opening processes.txt"); exit(EXIT_FAILURE); }
 
-    struct ProcessData processes[100];
-    int process_count = 0;
-    char line[256];
+    // 1. Read processes.txt
+    FILE* file = fopen("processes.txt", "r");
+    if (!file) {
+        printf("Error opening file\n");
+        exit(1);
+    }
+
+    int count = 0;
+    char line[100];
     while (fgets(line, sizeof(line), file)) {
-        if (line[0] == '#' || line[0] == '\n') continue;
-        sscanf(line, "%d\t%d\t%d\t%d", &processes[process_count].id, &processes[process_count].arrival, &processes[process_count].runtime, &processes[process_count].priority);
-        process_count++;
+        if (line[0] == '#') continue;
+        count++;
+    }
+    rewind(file);
+
+    struct ProcessData* pTable = malloc(count * sizeof(struct ProcessData));
+    int i = 0;
+    while (fgets(line, sizeof(line), file)) {
+        if (line[0] == '#') continue;
+        sscanf(line, "%d %d %d %d", &pTable[i].id, &pTable[i].arrival, &pTable[i].runtime, &pTable[i].priority);
+        i++;
     }
     fclose(file);
-    printf("[Generator] Read %d processes.\n", process_count);
 
-    // 2. Setup IPC
+    // 2. Ask user for algorithm
+    int algo;
+    printf("--- OS Process Scheduler ---\n1. HPF\n2. RR\nChoose Algorithm: ");
+    if(scanf("%d", &algo) != 1) exit(1);
+
+    // 3. Start Clock
+    pid_t clk_pid = fork();
+    if (clk_pid == 0) {
+        execl("./clk.out", "clk.out", NULL);
+        exit(1);
+    }
+
+    // THE RACE CONDITION FIX: Let the clock set up its shared memory
+    sleep(1); 
+
+    // 4. Start Scheduler
+    pid_t sched_pid = fork();
+    if (sched_pid == 0) {
+        char countStr[10];
+        sprintf(countStr, "%d", count);
+        execl("./scheduler.out", "scheduler.out", countStr, NULL);
+        exit(1);
+    }
+
+    // --- PARENT ONLY BEYOND THIS POINT ---
+    initClk(); 
     key_t key_id = ftok("keyfile", 65);
-    msgq_id = msgget(key_id, 0666 | IPC_CREAT);
+    int msgq_id = msgget(key_id, 0666 | IPC_CREAT);
 
-    // 3. Choose Algorithm
-    int algo, quantum = 0;
-    printf("\n--- OS Process Scheduler ---\n1. HPF\n2. RR\nChoose Algorithm: ");
-    scanf("%d", &algo);
-    if (algo == 2) { printf("Enter Quantum: "); scanf("%d", &quantum); }
-
-    // 4. Fork Clock and Scheduler
-    clk_pid = fork();
-    if (clk_pid == 0) execl("./clk.out", "clk.out", NULL);
-
-    scheduler_pid = fork();
-    if (scheduler_pid == 0) {
-        char algo_s[10], q_s[10];
-        sprintf(algo_s, "%d", algo);
-        sprintf(q_s, "%d", quantum);
-        // Ensure the path starts with ./ 
-        execl("./scheduler.out", "scheduler.out", algo_s, q_s, NULL);
-    }
-
-    // CRITICAL: Wait long enough for clk.out to create the shared memory
-    sleep(2); 
-    initClk();
-    
-    // 5. Main Loop
-    int current_idx = 0;
-    int last_time = -1;
-    while (current_idx < process_count) {
-        int now = getClk();
-        if (now != last_time) {
-            while (current_idx < process_count && processes[current_idx].arrival <= now) {
-                struct msgbuff message;
-                message.mtype = 1; 
-                message.pProcess = processes[current_idx];
-                msgsnd(msgq_id, &message, sizeof(message.pProcess), !IPC_NOWAIT);
-                printf("[Generator] Sent Process %d at time %d\n", processes[current_idx].id, now);
-                current_idx++;
+    // 5. Send processes
+    int current_p = 0;
+    while (current_p < count) {
+        if (getClk() >= pTable[current_p].arrival) {
+            struct msgbuff message;
+            message.mtype = 1;
+            message.pProcess = pTable[current_p];
+            
+            if(msgsnd(msgq_id, &message, sizeof(message.pProcess), !IPC_NOWAIT) != -1) {
+                printf("[Generator] Sent Process %d at time %d\n", pTable[current_p].id, getClk());
+                current_p++;
             }
-            last_time = now;
         }
-        usleep(10000);
+        usleep(50000); 
     }
 
-    // Wait for the scheduler to finish its job
-    waitpid(scheduler_pid, NULL, 0);
-    destroyClk(true);
+    int status;
+    waitpid(sched_pid, &status, 0); 
+    free(pTable);
     clearResources(0);
     return 0;
-}
-
-void clearResources(int signum) {
-    msgctl(msgq_id, IPC_RMID, (struct msqid_ds *)0);
-    printf("[Generator] Resources cleared.\n");
-    exit(0);
 }

@@ -1,129 +1,137 @@
 #include "headers.h"
 
 typedef struct PCB {
-    int id;
-    int priority;
-    int arrival;
-    int runtime;
-    int remainingTime;
-    pid_t pid; 
+    int id, priority, arrival, runtime, remainingTime;
+    pid_t pid;
     struct PCB* next;
 } PCB;
 
 PCB* readyQueue = NULL;
 PCB* runningProcess = NULL;
 
-// Global Stats for scheduler.perf
-int processCount = 0;
-int totalRuntime = 0;
-float totalWait = 0;
-float totalWTA = 0;
+int processCount = 0, totalActualRuntime = 0, targetCount = 0;
+float totalWait = 0, totalWTA = 0, sumSqrWTA = 0;
+int last_clk = -1, switching_timer = 0; 
 
-void enqueue(struct ProcessData p) {
+void enqueue(struct ProcessData p, int remTime, pid_t existingPid) {
     PCB* newNode = (PCB*)malloc(sizeof(PCB));
-    newNode->id = p.id;
-    newNode->priority = p.priority;
-    newNode->arrival = p.arrival;
-    newNode->runtime = p.runtime;
-    newNode->remainingTime = p.runtime;
-    newNode->pid = -1;
+    newNode->id = p.id; newNode->priority = p.priority;
+    newNode->arrival = p.arrival; newNode->runtime = p.runtime;
+    newNode->remainingTime = remTime; newNode->pid = existingPid;
     newNode->next = NULL;
 
     if (readyQueue == NULL || p.priority < readyQueue->priority) {
-        newNode->next = readyQueue;
-        readyQueue = newNode;
+        newNode->next = readyQueue; readyQueue = newNode;
     } else {
-        PCB* current = readyQueue;
-        while (current->next != NULL && current->next->priority <= p.priority) {
-            current = current->next;
-        }
-        newNode->next = current->next;
-        current->next = newNode;
+        PCB* curr = readyQueue;
+        while (curr->next != NULL && curr->next->priority <= p.priority) curr = curr->next;
+        newNode->next = curr->next; curr->next = newNode;
     }
 }
 
 int main(int argc, char * argv[]) {
+    if (argc > 1) targetCount = atoi(argv[1]);
+    else targetCount = 3; 
+
     initClk();
-    
     FILE* logFile = fopen("scheduler.log", "w");
     fprintf(logFile, "#At time x process y state arr w total z remain y wait k\n");
     fflush(logFile);
 
     key_t key_id = ftok("keyfile", 65);
     int msgq_id = msgget(key_id, 0666 | IPC_CREAT);
+    last_clk = getClk();
 
-    printf("[Scheduler] System running... (Press Ctrl+C to finish and generate .perf)\n");
-
-    while (1) {
+    while (processCount < targetCount) {
         struct msgbuff message;
-        
-        // 1. Check for arrivals
+        bool preemption_needed = false;
+        int current_time = getClk();
+
+        // 1. Receive
         while (msgrcv(msgq_id, &message, sizeof(message.pProcess), 0, IPC_NOWAIT) != -1) {
-            enqueue(message.pProcess);
+            if (runningProcess != NULL && message.pProcess.priority < runningProcess->priority) 
+                preemption_needed = true;
+            enqueue(message.pProcess, message.pProcess.runtime, -1);
         }
 
-        // 2. Check if process finished
-        if (runningProcess != NULL) {
-            int status;
-            if (waitpid(runningProcess->pid, &status, WNOHANG) != 0) {
-                int finishTime = getClk();
-                int TA = finishTime - runningProcess->arrival;
-                int wait = TA - runningProcess->runtime;
-                float WTA = (float)TA / runningProcess->runtime;
+        // 2. Preempt (Stop)
+        if (preemption_needed && runningProcess != NULL) {
+            int wait = current_time - runningProcess->arrival - (runningProcess->runtime - runningProcess->remainingTime);
+            fprintf(logFile, "At time %d process %d stopped arr %d total %d remain %d wait %d\n", 
+                    current_time, runningProcess->id, runningProcess->arrival, runningProcess->runtime, runningProcess->remainingTime, wait);
+            fflush(logFile);
+            kill(runningProcess->pid, SIGSTOP);
+            enqueue((struct ProcessData){runningProcess->id, runningProcess->arrival, runningProcess->runtime, runningProcess->priority}, runningProcess->remainingTime, runningProcess->pid);
+            free(runningProcess); runningProcess = NULL;
+            switching_timer = 1; 
+        }
 
-                fprintf(logFile, "At time %d process %d finished arr %d total %d remain 0 wait %d TA %d WTA %.2f\n", 
-                        finishTime, runningProcess->id, runningProcess->arrival, runningProcess->runtime, wait, TA, WTA);
-                fflush(logFile);
-
-                // Update Stats
-                totalWait += wait;
-                totalWTA += WTA;
-                totalRuntime += runningProcess->runtime;
-                processCount++;
-
-                free(runningProcess);
-                runningProcess = NULL;
+        // 3. 1-second Context Switch Overhead
+        if (switching_timer > 0) {
+            if (current_time > last_clk) {
+                switching_timer--;
+                last_clk = current_time;
             }
+            continue; 
         }
 
-        // 3. Dispatch
-        if (runningProcess == NULL && readyQueue != NULL) {
-            runningProcess = readyQueue;
-            readyQueue = readyQueue->next;
+        // 4. Update Time
+        if (current_time > last_clk) {
+            if (runningProcess != NULL) runningProcess->remainingTime--;
+            last_clk = current_time;
+        }
 
-            int wait = getClk() - runningProcess->arrival;
-            fprintf(logFile, "At time %d process %d started arr %d total %d remain %d wait %d\n", 
-                    getClk(), runningProcess->id, runningProcess->arrival, runningProcess->runtime, runningProcess->remainingTime, wait);
+        // 5. Finish
+        if (runningProcess != NULL && runningProcess->remainingTime <= 0) {
+            int TA = current_time - runningProcess->arrival;
+            float WTA = (float)TA / runningProcess->runtime;
+            int wait = TA - runningProcess->runtime;
+
+            fprintf(logFile, "At time %d process %d finished arr %d total %d remain 0 wait %d TA %d WTA %.2f\n", 
+                    current_time, runningProcess->id, runningProcess->arrival, runningProcess->runtime, wait, TA, WTA);
             fflush(logFile);
 
-            runningProcess->pid = fork();
-            if (runningProcess->pid == 0) {
-                char runtimeStr[10];
-                sprintf(runtimeStr, "%d", runningProcess->remainingTime);
-                execl("./process.out", "process.out", runtimeStr, NULL);
-            }
+            totalWait += wait; totalWTA += WTA; sumSqrWTA += (WTA * WTA);
+            totalActualRuntime += runningProcess->runtime; processCount++;
+            free(runningProcess); runningProcess = NULL;
+            switching_timer = 1; 
         }
-        
-        // If all processes are finished, we can generate the perf file
-        if (processCount > 0 && readyQueue == NULL && runningProcess == NULL) {
-            float avgWait = totalWait / processCount;
-            float avgWTA = totalWTA / processCount;
-            float cpuUtil = ((float)totalRuntime / getClk()) * 100;
 
-            FILE* perfFile = fopen("scheduler.perf", "w");
-            fprintf(perfFile, "CPU utilization = %.2f%%\n", cpuUtil);
-            fprintf(perfFile, "Avg Waiting = %.2f\n", avgWait);
-            fprintf(perfFile, "Avg WTA = %.2f\n", avgWTA);
-            fclose(perfFile);
-            
-            printf("[Scheduler] Simulation complete. Logs and Perf files generated.\n");
-            break; // Exit the loop
+        // 6. Dispatch (Start/Resume)
+        if (runningProcess == NULL && readyQueue != NULL && switching_timer == 0) {
+            runningProcess = readyQueue;
+            readyQueue = readyQueue->next;
+            int wait = current_time - runningProcess->arrival - (runningProcess->runtime - runningProcess->remainingTime);
+
+            if (runningProcess->pid == -1) { 
+                runningProcess->pid = fork();
+                if (runningProcess->pid == 0) {
+                    char remStr[10]; sprintf(remStr, "%d", runningProcess->remainingTime);
+                    execl("./process.out", "process.out", remStr, NULL);
+                    exit(1);
+                }
+                fprintf(logFile, "At time %d process %d started arr %d total %d remain %d wait %d\n", 
+                        current_time, runningProcess->id, runningProcess->arrival, runningProcess->runtime, runningProcess->remainingTime, wait);
+            } else { 
+                kill(runningProcess->pid, SIGCONT);
+                fprintf(logFile, "At time %d process %d resumed arr %d total %d remain %d wait %d\n", 
+                        current_time, runningProcess->id, runningProcess->arrival, runningProcess->runtime, runningProcess->remainingTime, wait);
+            }
+            fflush(logFile);
         }
-        
-        usleep(50000); 
+        usleep(10000); 
     }
 
+    // 7. Write .perf file
+    float avgWait = totalWait / targetCount;
+    float avgWTA = totalWTA / targetCount;
+    float stdWTA = sqrt((sumSqrWTA / targetCount) - (avgWTA * avgWTA));
+    float cpuUtil = ((float)totalActualRuntime / getClk()) * 100;
+
+    FILE* perfFile = fopen("scheduler.perf", "w");
+    fprintf(perfFile, "CPU utilization = %.2f%%\nAvg WTA = %.2f\nAvg Waiting = %.2f\nStd WTA = %.2f\n", 
+            cpuUtil, avgWTA, avgWait, stdWTA);
+    fclose(perfFile);
     fclose(logFile);
-    destroyClk(true);
     return 0;
 }
