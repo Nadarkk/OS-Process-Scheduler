@@ -42,7 +42,11 @@ int main(int argc, char * argv[]) {
     
     if (algo == 2) {
         printf("Enter Time Quantum: ");
-        if(scanf("%d", &quantum) != 1) exit(1);
+        if(scanf("%d", &quantum) != 1 ) exit(1);
+        while(quantum<1){
+            printf("Invalid Quantum, re-enter: \n");
+            if(scanf("%d", &quantum) != 1 ) exit(1);
+        }
     }
 
     // 3. Start Clock

@@ -9,7 +9,7 @@ struct PCB {
     int remainingTime;
     int waitingTime;
     int lastStop;
-    int is_stopped;
+    bool is_stopped;
     pid_t pid;
     struct PCB* next;
 };
