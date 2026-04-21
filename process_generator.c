@@ -69,8 +69,7 @@ int main(int argc, char * argv[]) {
         execl("./clk.out", "clk.out", NULL);
         exit(1);
     }
-
-    sleep(1); 
+    initClk(); 
 
     // 4. Start Scheduler (1 or 2-CPUs?)
     pid_t sched_pid = fork();
@@ -93,24 +92,21 @@ int main(int argc, char * argv[]) {
         }
 
     // --- PARENT ---
-    initClk(); 
+
     key_t key_id = ftok("keyfile", 65);
     int msgq_id = msgget(key_id, 0666 | IPC_CREAT);
 
     // 5. Send processes
     int current_p = 0;
     while (current_p < count) {
-        if (getClk() >= pTable[current_p].arrival) {
-            struct msgbuff message;
-            message.mtype = 1;
-            message.pProcess = pTable[current_p];
-            
-            if(msgsnd(msgq_id, &message, sizeof(message.pProcess), !IPC_NOWAIT) != -1) {
-                printf("\033[0;36m[Generator]\033[0m Sent Process %d at time %d\n", pTable[current_p].id, getClk());
-                current_p++;
-            }
+        while (getClk() < pTable[current_p].arrival);  // busy-wait until exact tick
+        struct msgbuff message;
+        message.mtype= 1;
+        message.pProcess = pTable[current_p];
+        if(msgsnd(msgq_id, &message, sizeof(message.pProcess), !IPC_NOWAIT) != -1) {
+            printf("\033[0;36m[Generator]\033[0m Sent Process %d at time %d\n", pTable[current_p].id, getClk());
+            current_p++;
         }
-        usleep(50000); 
     }
 
     int status;

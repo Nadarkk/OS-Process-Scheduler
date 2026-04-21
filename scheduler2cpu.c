@@ -61,15 +61,10 @@ void chooseQueue(struct ProcessData p){
 }
 
 struct PCB* removeLast(struct PCB** headptr) {
-    if (*headptr == NULL) return NULL;
+    if (*headptr == NULL || (*headptr)->next == NULL) return NULL;     //emty queue or one node, head is the last node, assumption 3
 
     struct PCB* curr = *headptr;
     struct PCB* prev = NULL;
-
-    //one node, head is the last node, assumption 3
-    if (curr->next == NULL) {
-        return NULL;
-    }
 
     while (curr->next != NULL) {
         prev = curr;
@@ -105,8 +100,8 @@ bool stealing(){
                 stolen->lastStop = getClk();
                 enqueue(stolen, &head2);
                 fprintf(logFile1, "At time %d process %d was stolen\n", getClk(), stolen->id);
+                any_stolen = true;
             }
-             any_stolen = true;
         }
         else if (getTRT(head2)-getTRT(head1)>M){
             while(getTRT(head2)-getTRT(head1)>M) //queue 2 has bigger TRT, so queue 1 will steal its processes
@@ -117,11 +112,10 @@ bool stealing(){
                 stolen->lastStop = getClk();
                 enqueue(stolen, &head1);
                 fprintf(logFile2, "At time %d process %d was stolen\n", getClk(), stolen->id);
-                }
-                any_stolen = true;
+                any_stolen = true;    
+            }
+               
         }
-
-        lastCheckTime=getClk();
          return any_stolen;
     }
         return false;
@@ -156,7 +150,6 @@ int main(int argc, char* argv[]) {
     int   total_useful1 = 0, total_useful2 = 0;
     float wta_arr1[256], wta_arr2[256];
     int   wta_idx1 = 0, wta_idx2 = 0;
-    int   finished1 = 0, finished2 = 0;
 
     while (finished_count < total_count) {
         int current_time = getClk();
@@ -167,39 +160,7 @@ int main(int argc, char* argv[]) {
             chooseQueue(msg.pProcess);
         }
 
-        // 2. Check stealing every N ticks
         if (current_time > last_time) { 
-            if (stealing()) {
-            // pause both running processes
-            if (running1 && running1->pid != -1) {
-                kill(running1->pid, SIGSTOP);
-                running1->lastStop = current_time;
-            }
-            if (running2 && running2->pid != -1) {
-                kill(running2->pid, SIGSTOP);
-                running2->lastStop = current_time;
-            }
-
-            overhead();  // busy-wait 3 sim ticks
-
-            int resume_time = getClk();
-
-            // resume and add overhead to waitingTime
-            if (running1 && running1->pid != -1) {
-                running1->waitingTime += (resume_time - running1->lastStop);
-                kill(running1->pid, SIGCONT);
-            }
-            if (running2 && running2->pid != -1) {
-                running2->waitingTime += (resume_time - running2->lastStop);
-                kill(running2->pid, SIGCONT);
-            }
-
-            last_time = resume_time - 1;  // so loop catches up from resume_time
-            continue;
-        }
-
-        
-
             // CPU 1
             if (head1) {
                 if (head1->pid == -1) {
@@ -242,7 +203,6 @@ int main(int argc, char* argv[]) {
                     struct PCB* tmp = head1;
                     head1 = head1->next;
                     free(tmp);
-                    finished1++;
                     finished_count++;
                     running1 = NULL;
                 }
@@ -290,13 +250,20 @@ int main(int argc, char* argv[]) {
                     struct PCB* tmp = head2;
                     head2 = head2->next;
                     free(tmp);
-                    finished2++;
                     finished_count++;
                     running2 = NULL;
                 }
             }
 
             last_time = current_time;
+        }
+            if (stealing()) {
+                overhead();
+                if (running1) running1->waitingTime += 3;
+                if (running2) running2->waitingTime += 3;
+                lastCheckTime = getClk();
+                last_time = getClk() - 1;
+                continue;
         }
         usleep(1000);
     }
@@ -306,8 +273,17 @@ int main(int argc, char* argv[]) {
 
     // CPU1 perf
     FILE* perf1 = fopen("scheduler_1.perf", "w");
-    float avg_wta1  = total_wta1 / wta_idx1;
-    float avg_wait1 = total_waiting1 / wta_idx1;
+    float avg_wta1;
+    float avg_wait1;
+    if(wta_idx1>0){ //ran on both CPUs
+        avg_wta1  = total_wta1 / wta_idx1;
+        avg_wait1 = total_waiting1 / wta_idx1;
+    }
+    else {//only 1 CPU worked
+        avg_wta1=INFINITY;
+        avg_wait1=INFINITY;
+    }
+
     float util1     = ((float)total_useful1 / final_time) * 100.0f;
     float var1 = 0;
     for (int i = 0; i < wta_idx1; i++)
