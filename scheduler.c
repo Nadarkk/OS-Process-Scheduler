@@ -100,6 +100,10 @@ int main(int argc, char * argv[]) {
             
             // HPF Preemption Check: Is the running process no longer at the front of the line?
             if (algo == 1 && running_process != NULL && running_process != head && running_process->remainingTime > 0) {
+                
+                // ---> THE BUG FIX: Subtract the second of work it just did before stopping!
+                running_process->remainingTime--; 
+                
                 fprintf(logFile, "At time %d process %d stopped arr %d total %d remain %d wait %d\n", 
                         current_time, running_process->id, running_process->arrival, running_process->runtime, running_process->remainingTime, running_process->waitingTime);
                 printf("\033[0;34m[Scheduler]\033[0m Process %d STOPPED at %d (Preempted)\n", running_process->id, current_time);
