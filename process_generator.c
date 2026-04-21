@@ -36,17 +36,31 @@ int main(int argc, char * argv[]) {
     fclose(file);
 
     // 2. Ask user for algorithm and parameters
-    int algo, quantum = 0;
-    printf("--- OS Process Scheduler ---\n1. HPF\n2. RR\nChoose Algorithm: ");
+    int algo, quantum = 0, M=0, N=0;
+    printf("--- OS Process Scheduler ---\n1. HPF\n2. RR\n3. 2-CPUs FCFS \nChoose Algorithm: ");
     if(scanf("%d", &algo) != 1) exit(1);
     
     if (algo == 2) {
         printf("Enter Time Quantum: ");
         if(scanf("%d", &quantum) != 1 ) exit(1);
         while(quantum<1){
-            printf("Invalid Quantum, re-enter: \n");
+            printf("Invalid Quantum, re-enter a positive number: \n");
             if(scanf("%d", &quantum) != 1 ) exit(1);
         }
+    }
+
+    else if(algo==3){
+        printf("Enter threshold (M): \n");
+        if(scanf("%d", &M) != 1 ) exit(1);
+        while(M<1){
+            printf("Invalid threshold, re-enter a positive number: \n");
+            if(scanf("%d", &M) != 1 ) exit(1);}
+        
+        printf("Enter number of clock cycles to check after (N): \n");
+        if(scanf("%d", &N) != 1 ) exit(1);
+        while(N<1){
+            printf("Invalid number, re-enter a positive number: \n");
+            if(scanf("%d", &N) != 1 ) exit(1);}
     }
 
     // 3. Start Clock
@@ -58,17 +72,25 @@ int main(int argc, char * argv[]) {
 
     sleep(1); 
 
-    // 4. Start Scheduler
+    // 4. Start Scheduler (1 or 2-CPUs?)
     pid_t sched_pid = fork();
     if (sched_pid == 0) {
-        char countStr[10], qStr[10], algoStr[10];
+        char countStr[10], qStr[10], algoStr[10], nStr[10], mStr[10];
         sprintf(countStr, "%d", count);
-        sprintf(qStr, "%d", quantum);
-        sprintf(algoStr, "%d", algo);
-        // Pass algo, count, and quantum to the scheduler
-        execl("./scheduler.out", "scheduler.out", algoStr, countStr, qStr, NULL);
-        exit(1);
-    }
+        sprintf(qStr,"%d", quantum);
+        sprintf(algoStr,"%d", algo);
+        sprintf(nStr,"%d", N);
+        sprintf(mStr,"%d", M);
+        // Pass algo, count, quantum, N, M based on algorithm to the scheduler
+            if (algo == 3) {
+                execl("./scheduler2cpu.out", "scheduler2cpu.out",
+                    algoStr, countStr, nStr, mStr, NULL);
+            } else {
+                execl("./scheduler.out", "scheduler.out",
+                    algoStr, countStr, qStr, NULL);
+            }
+            exit(1);
+        }
 
     // --- PARENT ---
     initClk(); 
