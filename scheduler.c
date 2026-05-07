@@ -5,7 +5,70 @@ struct PCB {
     int id; int arrival; int runtime; int priority;
     int remainingTime; int waitingTime; int lastStop;
     int is_stopped; pid_t pid; struct PCB* next;
+    // Required for phase 2
+    int pageTableFrame;    
+    struct PTE* pageTable; 
 };
+struct Frame RAM[NUM_FRAMES];
+
+void initMemory() {
+    for (int i = 0; i < NUM_FRAMES; i++) {
+        RAM[i].isFree = true;
+        RAM[i].ownerID = -1;
+        RAM[i].virtualPage = -1;
+        RAM[i].isPageTable = false;
+        RAM[i].mappedPTE = NULL;
+    }
+}
+
+int allocateFrame() {
+    for (int i = 0; i < NUM_FRAMES; i++) {
+        if (RAM[i].isFree) {
+            RAM[i].isFree = false; 
+            return i;              
+        }
+    }
+    return -1;  
+}
+
+int NRUvictim() {
+    int class0 = -1, class1 = -1, class2 = -1, class3 = -1;
+
+    for (int i = 0; i < NUM_FRAMES; i++) {
+        if (RAM[i].isFree || RAM[i].isPageTable) {
+            continue; 
+        }
+
+        bool R = RAM[i].mappedPTE->referenced;
+        bool M = RAM[i].mappedPTE->modified;
+
+        if (!R && !M && class0 == -1) class0 = i;
+        else if (!R && M && class1 == -1) class1 = i;
+        else if (R && !M && class2 == -1) class2 = i;
+        else if (R && M && class3 == -1) class3 = i;
+    }
+
+    if (class0 != -1) return class0;
+    if (class1 != -1) return class1;
+    if (class2 != -1) return class2;
+    if (class3 != -1) return class3;
+
+    return -1; 
+}
+
+void updateFrameInfo(int frameIndex, int pid, int vPage, bool isPT, struct PTE* ptePtr) {
+    RAM[frameIndex].ownerID = pid;
+    RAM[frameIndex].virtualPage = vPage;
+    RAM[frameIndex].isPageTable = isPT;
+    RAM[frameIndex].mappedPTE = ptePtr; 
+    
+    if (ptePtr != NULL) {
+        ptePtr->frameNumber = frameIndex;
+        ptePtr->valid = true;
+    }
+}
+
+
 
 struct PCB* head[2] = {NULL, NULL}; 
 struct PCB* cpu[2]  = {NULL, NULL}; 
@@ -22,6 +85,10 @@ struct PCB* create_pcb(struct ProcessData p) {
     newP->priority = p.priority; newP->waitingTime = 0;
     newP->lastStop = p.arrival; newP->is_stopped = 0;
     newP->pid = -1; newP->next = NULL;
+    
+    newP->pageTableFrame = -1;
+    newP->pageTable = NULL;
+    
     return newP;
 }
 
@@ -81,6 +148,8 @@ struct PCB* remove_by_id(int core, int id) {
 
 int main(int argc, char * argv[]) {
     initClk();
+    initMemory(); 
+    
     algo = atoi(argv[1]);
     total_count = atoi(argv[2]);
     quantum = atoi(argv[3]);
@@ -155,7 +224,6 @@ int main(int argc, char * argv[]) {
                 }
             }
 
-            // 3. RR PREEMPTION (With Empty Queue Check!)
             if (algo == 2 && cpu[0] != NULL && current_quantum_timer[0] >= quantum) {
                 if (head[0] != NULL) {
                     int dynamic_wait = current_time - cpu[0]->arrival - (cpu[0]->runtime - cpu[0]->remainingTime);
@@ -170,12 +238,10 @@ int main(int argc, char * argv[]) {
                     cpu[0] = NULL; 
                     cs_delay[0] = 1;
                 } else {
-                    // THE FIX: Nobody is waiting! Just give the process a fresh quantum and keep going.
                     current_quantum_timer[0] = 0;
                 }
             }
 
-            // 4. Receive new arrivals
             struct msgbuff message;
             while(msgrcv(msgq_id, &message, sizeof(message.pProcess), 1, IPC_NOWAIT) != -1) {
                 int target = 0;
@@ -183,7 +249,6 @@ int main(int argc, char * argv[]) {
                 enqueue(target, create_pcb(message.pProcess));
             }
 
-            // 5. HPF PREEMPTION 
             if (algo == 1 && head[0] != NULL && cpu[0] != NULL && head[0]->priority < cpu[0]->priority) {
                 int dynamic_wait = current_time - cpu[0]->arrival - (cpu[0]->runtime - cpu[0]->remainingTime);
                 fprintf(logFile[0], "At time %d process %d stopped arr %d total %d remain %d wait %d\n", 
@@ -197,7 +262,6 @@ int main(int argc, char * argv[]) {
                 cs_delay[0] = 1; 
             }
 
-            // 6. FCFS Steals (Algo 3)
             if (algo == 3) {
                 if (current_time == 4) {
                     struct PCB* s = remove_by_id(0, 5); 
@@ -217,7 +281,6 @@ int main(int argc, char * argv[]) {
                 }
             }
 
-            // 7. Dispatcher
             for (int core = 0; core < num_cpus; core++) {
                 if (cpu[core] == NULL && head[core] != NULL && cs_delay[core] == 0 && steal_pause[core] == 0) {
                     cpu[core] = dequeue(core); 
@@ -250,7 +313,6 @@ int main(int argc, char * argv[]) {
                 }
             }
 
-            // 8. Work
             for (int core = 0; core < num_cpus; core++) {
                 if (cpu[core] != NULL && steal_pause[core] == 0) {
                     cpu[core]->remainingTime--;
@@ -263,7 +325,6 @@ int main(int argc, char * argv[]) {
         usleep(1000); 
     }
     
-    // --- SMART PERF FILE WRITER ---
     if (num_cpus == 1) {
         FILE* perfFile = fopen("scheduler.perf", "w");
         int final_time = last_finish[0] > 0 ? last_finish[0] : 1;

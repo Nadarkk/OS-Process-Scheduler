@@ -20,12 +20,33 @@ typedef short bool;
 #define false 0
 
 #define SHKEY 300
+#define RAM_SIZE 512
+#define PAGE_SIZE 16
+#define NUM_FRAMES 32
+#define DISK_ACCESS_TIME 10
+#define MEM_ACCESS_TIME 1
+struct PTE {
+    int frameNumber; 
+    bool valid;      
+    bool referenced; 
+    bool modified;   
+};
+struct Frame {
+    bool isFree;
+    int ownerID;           
+    int virtualPage;       
+    bool isPageTable;      
+    struct PTE* mappedPTE; 
+};
+
 
 struct ProcessData {
     int id;
     int arrival;
     int runtime;
     int priority;
+    int base;  
+    int limit; 
 };
 
 struct msgbuff {
