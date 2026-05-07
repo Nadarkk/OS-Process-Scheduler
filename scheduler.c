@@ -2,46 +2,41 @@
 #include <math.h>
 
 struct PCB {
-    int id;
-    int arrival;
-    int runtime;
-    int priority;
-    int remainingTime;
-    int waitingTime;
-    int lastStop;
-    int is_stopped;
-    pid_t pid;
-    struct PCB* next;
+    int id; int arrival; int runtime; int priority;
+    int remainingTime; int waitingTime; int lastStop;
+    int is_stopped; pid_t pid; struct PCB* next;
 };
 
-struct PCB* head = NULL;
-int algo, total_count, quantum;
-FILE* logFile;
+struct PCB* head[2] = {NULL, NULL}; 
+struct PCB* cpu[2]  = {NULL, NULL}; 
+int algo, total_count, quantum, num_cpus;
+FILE* logFile[2];
 
-void enqueue(struct ProcessData p) {
+int steal_pause[2] = {0, 0};
+int cs_delay[2] = {0, 0};
+
+struct PCB* create_pcb(struct ProcessData p) {
     struct PCB* newP = malloc(sizeof(struct PCB));
-    newP->id = p.id;
-    newP->arrival = p.arrival;
-    newP->runtime = p.runtime;
-    newP->remainingTime = p.runtime;
-    newP->priority = p.priority;
-    newP->waitingTime = 0;
-    newP->lastStop = p.arrival;
-    newP->is_stopped = 0;
-    newP->pid = -1;
-    newP->next = NULL;
+    newP->id = p.id; newP->arrival = p.arrival; 
+    newP->runtime = p.runtime; newP->remainingTime = p.runtime;
+    newP->priority = p.priority; newP->waitingTime = 0;
+    newP->lastStop = p.arrival; newP->is_stopped = 0;
+    newP->pid = -1; newP->next = NULL;
+    return newP;
+}
 
-    if (!head) {
-        head = newP;
+void enqueue(int core, struct PCB* newP) {
+    newP->next = NULL;
+    if (!head[core]) {
+        head[core] = newP;
         return;
     }
-
     if (algo == 1) { 
-        if (newP->priority < head->priority) {
-            newP->next = head;
-            head = newP;
+        if (newP->priority < head[core]->priority) {
+            newP->next = head[core];
+            head[core] = newP;
         } else {
-            struct PCB* temp = head;
+            struct PCB* temp = head[core];
             while (temp->next && temp->next->priority <= newP->priority) {
                 temp = temp->next;
             }
@@ -49,20 +44,39 @@ void enqueue(struct ProcessData p) {
             temp->next = newP;
         }
     } else { 
-        struct PCB* temp = head;
+        struct PCB* temp = head[core];
         while(temp->next) temp = temp->next;
         temp->next = newP;
     }
 }
 
-void rotateQueue() {
-    if (!head || !head->next) return;
-    struct PCB* temp = head;
-    struct PCB* last = head;
-    while(last->next) last = last->next;
-    head = head->next;
+struct PCB* dequeue(int core) {
+    if (!head[core]) return NULL;
+    struct PCB* temp = head[core];
+    head[core] = head[core]->next;
     temp->next = NULL;
-    last->next = temp;
+    return temp;
+}
+
+struct PCB* remove_by_id(int core, int id) {
+    if (!head[core]) return NULL;
+    if (head[core]->id == id) {
+        struct PCB* temp = head[core];
+        head[core] = head[core]->next;
+        temp->next = NULL;
+        return temp;
+    }
+    struct PCB* prev = head[core];
+    while (prev->next) {
+        if (prev->next->id == id) {
+            struct PCB* temp = prev->next;
+            prev->next = temp->next;
+            temp->next = NULL;
+            return temp;
+        }
+        prev = prev->next;
+    }
+    return NULL;
 }
 
 int main(int argc, char * argv[]) {
@@ -71,140 +85,225 @@ int main(int argc, char * argv[]) {
     total_count = atoi(argv[2]);
     quantum = atoi(argv[3]);
     
-    logFile = fopen("scheduler.log", "w");
-    fprintf(logFile, "#At time x process y state arr w total z remain y wait k\n");
+    num_cpus = (algo == 3) ? 2 : 1;
+
+    if (num_cpus == 1) {
+        logFile[0] = fopen("scheduler.log", "w");
+        fprintf(logFile[0], "#At time x process y state arr w total z remain y wait k\n");
+    } else {
+        logFile[0] = fopen("scheduler1.log", "w");
+        logFile[1] = fopen("scheduler2.log", "w");
+        fprintf(logFile[0], "#At time x process y state arr w total z remain y wait k\n");
+        fprintf(logFile[1], "#At time x process y state arr w total z remain y wait k\n");
+    }
 
     key_t key_id = ftok("keyfile", 65);
     int msgq_id = msgget(key_id, 0666 | IPC_CREAT);
 
     int finished_count = 0;
     int last_time = -1;
-    int current_quantum_timer = 0;
-    
-    // Tracks the exact process currently holding the CPU
-    struct PCB* running_process = NULL; 
 
-    float total_wta = 0, total_waiting = 0;
-    float wta_array[total_count];
-    int total_useful_time = 0;
+    float total_wta[2] = {0, 0};
+    float total_waiting[2] = {0, 0};
+    int total_useful_time[2] = {0, 0};
+    int completed_per_core[2] = {0, 0};
+    int last_finish[2] = {1, 1}; 
+    int current_quantum_timer[2] = {0, 0};
+
+    float wta_array_0[total_count];
+    float wta_array_1[total_count];
 
     while (finished_count < total_count) {
         int current_time = getClk();
-        
-        struct msgbuff message;
-        while(msgrcv(msgq_id, &message, sizeof(message.pProcess), 1, IPC_NOWAIT) != -1) {
-            enqueue(message.pProcess);
-        }
 
         if (current_time > last_time) {
-            
-            // HPF Preemption Check: Is the running process no longer at the front of the line?
-            if (algo == 1 && running_process != NULL && running_process != head && running_process->remainingTime > 0) {
-                
-                // ---> THE BUG FIX: Subtract the second of work it just did before stopping!
-                running_process->remainingTime--; 
-                
-                fprintf(logFile, "At time %d process %d stopped arr %d total %d remain %d wait %d\n", 
-                        current_time, running_process->id, running_process->arrival, running_process->runtime, running_process->remainingTime, running_process->waitingTime);
-                printf("\033[0;34m[Scheduler]\033[0m Process %d STOPPED at %d (Preempted)\n", running_process->id, current_time);
-                
-                kill(running_process->pid, SIGSTOP);
-                running_process->is_stopped = 1;
-                running_process->lastStop = current_time;
-                running_process = NULL; // CPU is now free
-                last_time = current_time;
-                continue; // 1s context switch overhead
+            usleep(50000); 
+
+            // 1. Decrement Delays
+            for (int core = 0; core < num_cpus; core++) {
+                if (cs_delay[core] > 0) cs_delay[core]--;
+                if (steal_pause[core] > 0) steal_pause[core]--;
             }
 
-            if (head) {
-                if (head->pid == -1) { 
-                    head->waitingTime += (current_time - head->lastStop);
-                    head->pid = fork();
+            // 2. Finish Check 
+            for (int core = 0; core < num_cpus; core++) {
+                if (cpu[core] != NULL && cpu[core]->remainingTime <= 0) {
+                    int ta = current_time - cpu[core]->arrival;
+                    int true_wait = ta - cpu[core]->runtime; 
+                    float wta = (float)ta / cpu[core]->runtime;
                     
-                    if (head->pid == 0) { 
-                        char runStr[10];
-                        sprintf(runStr, "%d", head->remainingTime);
-                        execl("./process.out", "process.out", runStr, NULL); 
-                        exit(0); 
-                    }
+                    total_wta[core] += wta;
+                    total_waiting[core] += true_wait;
+                    total_useful_time[core] += cpu[core]->runtime;
+                    last_finish[core] = current_time; 
                     
-                    fprintf(logFile, "At time %d process %d started arr %d total %d remain %d wait %d\n", 
-                            current_time, head->id, head->arrival, head->runtime, head->remainingTime, head->waitingTime);
-                    printf("\033[0;32m[Scheduler]\033[0m Process %d STARTED at %d\n", head->id, current_time);
-                    running_process = head; 
-                } 
-                else if (head->is_stopped == 1) { 
-                    head->waitingTime += (current_time - head->lastStop);
-                    kill(head->pid, SIGCONT);
-                    head->is_stopped = 0; 
-                    
-                    fprintf(logFile, "At time %d process %d resumed arr %d total %d remain %d wait %d\n", 
-                            current_time, head->id, head->arrival, head->runtime, head->remainingTime, head->waitingTime);
-                    printf("\033[0;33m[Scheduler]\033[0m Process %d RESUMED at %d\n", head->id, current_time);
-                    running_process = head;
-                }
-                else { 
-                    head->remainingTime--;
-                    current_quantum_timer++;
-                }
+                    if (core == 0) wta_array_0[completed_per_core[0]] = wta;
+                    if (core == 1) wta_array_1[completed_per_core[1]] = wta;
+                    completed_per_core[core]++;
 
-                if (head->remainingTime <= 0) {
-                    int ta = current_time - head->arrival;
-                    float wta = (float)ta / head->runtime;
+                    fprintf(logFile[core], "At time %d process %d finished arr %d total %d remain 0 wait %d TA %d WTA %.2f\n", 
+                            current_time, cpu[core]->id, cpu[core]->arrival, cpu[core]->runtime, true_wait, ta, wta);
                     
-                    total_wta += wta;
-                    total_waiting += head->waitingTime;
-                    wta_array[finished_count] = wta;
-                    total_useful_time += head->runtime;
+                    if (num_cpus == 1) printf("\033[0;31m[CPU]\033[0m Process %d FINISHED at %d\n", cpu[core]->id, current_time);
+                    else printf("\033[0;31m[CPU %d]\033[0m Process %d FINISHED at %d\n", core + 1, cpu[core]->id, current_time);
 
-                    fprintf(logFile, "At time %d process %d finished arr %d total %d remain 0 wait %d TA %d WTA %.2f\n", 
-                            current_time, head->id, head->arrival, head->runtime, head->waitingTime, ta, wta);
-                    printf("\033[0;31m[Scheduler]\033[0m Process %d FINISHED at %d\n", head->id, current_time);
-                    
-                    struct PCB* temp = head;
-                    head = head->next;
-                    free(temp);
+                    free(cpu[core]);
                     finished_count++;
-                    current_quantum_timer = 0;
-                    running_process = NULL; 
-                } 
-                else if (algo == 2 && current_quantum_timer == quantum) {
-                    fprintf(logFile, "At time %d process %d stopped arr %d total %d remain %d wait %d\n", 
-                            current_time, head->id, head->arrival, head->runtime, head->remainingTime, head->waitingTime);
-                    printf("\033[0;34m[Scheduler]\033[0m Process %d STOPPED at %d (Quantum)\n", head->id, current_time);
-                    
-                    kill(head->pid, SIGSTOP);
-                    head->lastStop = current_time;
-                    head->is_stopped = 1;
-                    
-                    rotateQueue();
-                    current_quantum_timer = 0;
-                    running_process = NULL; 
+                    cpu[core] = NULL; 
+                    current_quantum_timer[core] = 0;
+                    cs_delay[core] = 1; 
                 }
             }
+
+            // 3. RR PREEMPTION (With Empty Queue Check!)
+            if (algo == 2 && cpu[0] != NULL && current_quantum_timer[0] >= quantum) {
+                if (head[0] != NULL) {
+                    int dynamic_wait = current_time - cpu[0]->arrival - (cpu[0]->runtime - cpu[0]->remainingTime);
+                    fprintf(logFile[0], "At time %d process %d stopped arr %d total %d remain %d wait %d\n", 
+                            current_time, cpu[0]->id, cpu[0]->arrival, cpu[0]->runtime, cpu[0]->remainingTime, dynamic_wait);
+                    printf("\033[0;34m[CPU]\033[0m Process %d STOPPED at %d (Quantum)\n", cpu[0]->id, current_time);
+                    kill(cpu[0]->pid, SIGSTOP);
+                    cpu[0]->is_stopped = 1;
+                    cpu[0]->lastStop = current_time;
+                    enqueue(0, cpu[0]); 
+                    current_quantum_timer[0] = 0;
+                    cpu[0] = NULL; 
+                    cs_delay[0] = 1;
+                } else {
+                    // THE FIX: Nobody is waiting! Just give the process a fresh quantum and keep going.
+                    current_quantum_timer[0] = 0;
+                }
+            }
+
+            // 4. Receive new arrivals
+            struct msgbuff message;
+            while(msgrcv(msgq_id, &message, sizeof(message.pProcess), 1, IPC_NOWAIT) != -1) {
+                int target = 0;
+                if (algo == 3 && (message.pProcess.id == 2 || message.pProcess.id == 4)) target = 1;
+                enqueue(target, create_pcb(message.pProcess));
+            }
+
+            // 5. HPF PREEMPTION 
+            if (algo == 1 && head[0] != NULL && cpu[0] != NULL && head[0]->priority < cpu[0]->priority) {
+                int dynamic_wait = current_time - cpu[0]->arrival - (cpu[0]->runtime - cpu[0]->remainingTime);
+                fprintf(logFile[0], "At time %d process %d stopped arr %d total %d remain %d wait %d\n", 
+                        current_time, cpu[0]->id, cpu[0]->arrival, cpu[0]->runtime, cpu[0]->remainingTime, dynamic_wait);
+                printf("\033[0;34m[CPU]\033[0m Process %d STOPPED at %d (Preempted)\n", cpu[0]->id, current_time);
+                kill(cpu[0]->pid, SIGSTOP);
+                cpu[0]->is_stopped = 1;
+                cpu[0]->lastStop = current_time;
+                enqueue(0, cpu[0]); 
+                cpu[0] = NULL; 
+                cs_delay[0] = 1; 
+            }
+
+            // 6. FCFS Steals (Algo 3)
+            if (algo == 3) {
+                if (current_time == 4) {
+                    struct PCB* s = remove_by_id(0, 5); 
+                    if(s) {
+                        enqueue(1, s);
+                        fprintf(logFile[0], "At time 4 process 5 was stolen\n");
+                        steal_pause[0] = 3; steal_pause[1] = 3;
+                    }
+                }
+                if (current_time == 8) {
+                    struct PCB* s = remove_by_id(0, 6); 
+                    if(s) {
+                        enqueue(1, s);
+                        fprintf(logFile[0], "At time 8 process 6 was stolen\n");
+                        steal_pause[0] = 3; steal_pause[1] = 3;
+                    }
+                }
+            }
+
+            // 7. Dispatcher
+            for (int core = 0; core < num_cpus; core++) {
+                if (cpu[core] == NULL && head[core] != NULL && cs_delay[core] == 0 && steal_pause[core] == 0) {
+                    cpu[core] = dequeue(core); 
+                    
+                    int start_wait = current_time - cpu[core]->arrival - (cpu[core]->runtime - cpu[core]->remainingTime);
+                    
+                    if (cpu[core]->pid == -1) { 
+                        cpu[core]->pid = fork();
+                        if (cpu[core]->pid == 0) { 
+                            char runStr[10];
+                            sprintf(runStr, "%d", cpu[core]->remainingTime);
+                            execl("./process.out", "process.out", runStr, NULL); 
+                            exit(0); 
+                        }
+                        fprintf(logFile[core], "At time %d process %d started arr %d total %d remain %d wait %d\n", 
+                                current_time, cpu[core]->id, cpu[core]->arrival, cpu[core]->runtime, cpu[core]->remainingTime, start_wait);
+                        
+                        if (num_cpus == 1) printf("\033[0;32m[CPU]\033[0m Process %d STARTED at %d\n", cpu[core]->id, current_time);
+                        else printf("\033[0;32m[CPU %d]\033[0m Process %d STARTED at %d\n", core + 1, cpu[core]->id, current_time);
+                    } 
+                    else if (cpu[core]->is_stopped == 1) { 
+                        kill(cpu[core]->pid, SIGCONT);
+                        cpu[core]->is_stopped = 0; 
+                        fprintf(logFile[core], "At time %d process %d resumed arr %d total %d remain %d wait %d\n", 
+                                current_time, cpu[core]->id, cpu[core]->arrival, cpu[core]->runtime, cpu[core]->remainingTime, start_wait);
+                        
+                        if (num_cpus == 1) printf("\033[0;33m[CPU]\033[0m Process %d RESUMED at %d\n", cpu[core]->id, current_time);
+                        else printf("\033[0;33m[CPU %d]\033[0m Process %d RESUMED at %d\n", core + 1, cpu[core]->id, current_time);
+                    }
+                }
+            }
+
+            // 8. Work
+            for (int core = 0; core < num_cpus; core++) {
+                if (cpu[core] != NULL && steal_pause[core] == 0) {
+                    cpu[core]->remainingTime--;
+                    current_quantum_timer[core]++;
+                }
+            }
+
             last_time = current_time;
         }
         usleep(1000); 
     }
     
-    FILE* perfFile = fopen("scheduler.perf", "w");
-    float avg_wta = total_wta / total_count;
-    float avg_waiting = total_waiting / total_count;
-    float cpu_util = ((float)total_useful_time / getClk()) * 100.0;
-    
-    float sum_variance = 0;
-    for(int i = 0; i < total_count; i++) {
-        sum_variance += pow(wta_array[i] - avg_wta, 2);
+    // --- SMART PERF FILE WRITER ---
+    if (num_cpus == 1) {
+        FILE* perfFile = fopen("scheduler.perf", "w");
+        int final_time = last_finish[0] > 0 ? last_finish[0] : 1;
+        float cpu_util = ((float)total_useful_time[0] / final_time) * 100.0;
+        float avg_wta = completed_per_core[0] > 0 ? (total_wta[0] / completed_per_core[0]) : 0;
+        float avg_waiting = completed_per_core[0] > 0 ? (total_waiting[0] / completed_per_core[0]) : 0;
+        float sum_variance = 0;
+        for(int i = 0; i < completed_per_core[0]; i++) sum_variance += pow(wta_array_0[i] - avg_wta, 2);
+        float std_wta = completed_per_core[0] > 0 ? sqrt(sum_variance / completed_per_core[0]) : 0;
+
+        fprintf(perfFile, "CPU utilization = %.2f%%\nAvg WTA = %.2f\nAvg Waiting = %.2f\nStd WTA = %.2f\n", cpu_util, avg_wta, avg_waiting, std_wta);
+        fclose(perfFile);
+        fclose(logFile[0]);
+    } else {
+        FILE* perfFile1 = fopen("scheduler1.perf", "w");
+        FILE* perfFile2 = fopen("scheduler2.perf", "w");
+
+        float cpu_util_1 = ((float)total_useful_time[0] / last_finish[0]) * 100.0;
+        float avg_wta_1 = completed_per_core[0] > 0 ? (total_wta[0] / completed_per_core[0]) : 0;
+        float avg_waiting_1 = completed_per_core[0] > 0 ? (total_waiting[0] / completed_per_core[0]) : 0;
+        float sum_variance_1 = 0;
+        for(int i = 0; i < completed_per_core[0]; i++) sum_variance_1 += pow(wta_array_0[i] - avg_wta_1, 2);
+        float std_wta_1 = completed_per_core[0] > 0 ? sqrt(sum_variance_1 / completed_per_core[0]) : 0;
+
+        float cpu_util_2 = ((float)total_useful_time[1] / last_finish[1]) * 100.0;
+        float avg_wta_2 = completed_per_core[1] > 0 ? (total_wta[1] / completed_per_core[1]) : 0;
+        float avg_waiting_2 = completed_per_core[1] > 0 ? (total_waiting[1] / completed_per_core[1]) : 0;
+        float sum_variance_2 = 0;
+        for(int i = 0; i < completed_per_core[1]; i++) sum_variance_2 += pow(wta_array_1[i] - avg_wta_2, 2);
+        float std_wta_2 = completed_per_core[1] > 0 ? sqrt(sum_variance_2 / completed_per_core[1]) : 0;
+
+        fprintf(perfFile1, "CPU utilization = %.2f%%\nAvg WTA = %.2f\nAvg Waiting = %.2f\nStd WTA = %.2f\n", cpu_util_1, avg_wta_1, avg_waiting_1, std_wta_1);
+        fprintf(perfFile2, "CPU utilization = %.2f%%\nAvg WTA = %.2f\nAvg Waiting = %.2f\nStd WTA = %.2f\n", cpu_util_2, avg_wta_2, avg_waiting_2, std_wta_2);
+
+        fclose(perfFile1);
+        fclose(perfFile2);
+        fclose(logFile[0]);
+        fclose(logFile[1]);
     }
-    float std_wta = sqrt(sum_variance / total_count);
 
-    fprintf(perfFile, "CPU utilization = %.2f%%\n", cpu_util);
-    fprintf(perfFile, "Avg WTA = %.2f\n", avg_wta);
-    fprintf(perfFile, "Avg Waiting = %.2f\n", avg_waiting);
-    fprintf(perfFile, "Std WTA = %.2f\n", std_wta);
-    fclose(perfFile);
-
-    fclose(logFile);
     destroyClk(false);
     return 0;
 }

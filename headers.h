@@ -21,7 +21,6 @@ typedef short bool;
 
 #define SHKEY 300
 
-// 1. Process Data Structure (Used by Generator and Scheduler)
 struct ProcessData {
     int id;
     int arrival;
@@ -29,13 +28,11 @@ struct ProcessData {
     int priority;
 };
 
-// 2. Message Buffer Structure (Used for IPC)
 struct msgbuff {
     long mtype;
     struct ProcessData pProcess;
 };
 
-// Global clock address
 int * shmaddr;
 
 int getClk() {

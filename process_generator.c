@@ -11,7 +11,6 @@ void clearResources(int signum) {
 int main(int argc, char * argv[]) {
     signal(SIGINT, clearResources);
 
-    // 1. Read processes.txt
     FILE* file = fopen("processes.txt", "r");
     if (!file) {
         printf("Error opening file\n");
@@ -20,9 +19,14 @@ int main(int argc, char * argv[]) {
 
     int count = 0;
     char line[100];
+    int t1, t2, t3, t4;
+    
+    // BULLETPROOF COUNTING: Ignores empty lines at the bottom of the file!
     while (fgets(line, sizeof(line), file)) {
         if (line[0] == '#') continue;
-        count++;
+        if (sscanf(line, "%d %d %d %d", &t1, &t2, &t3, &t4) == 4) {
+            count++;
+        }
     }
     rewind(file);
 
@@ -30,14 +34,14 @@ int main(int argc, char * argv[]) {
     int i = 0;
     while (fgets(line, sizeof(line), file)) {
         if (line[0] == '#') continue;
-        sscanf(line, "%d %d %d %d", &pTable[i].id, &pTable[i].arrival, &pTable[i].runtime, &pTable[i].priority);
-        i++;
+        if (sscanf(line, "%d %d %d %d", &pTable[i].id, &pTable[i].arrival, &pTable[i].runtime, &pTable[i].priority) == 4) {
+            i++;
+        }
     }
     fclose(file);
 
-    // 2. Ask user for algorithm and parameters
     int algo, quantum = 0;
-    printf("--- OS Process Scheduler ---\n1. HPF\n2. RR\nChoose Algorithm: ");
+    printf("--- OS Process Scheduler ---\n1. HPF\n2. RR\n3. FCFS\nChoose Algorithm: ");
     if(scanf("%d", &algo) != 1) exit(1);
     
     if (algo == 2) {
@@ -45,33 +49,28 @@ int main(int argc, char * argv[]) {
         if(scanf("%d", &quantum) != 1) exit(1);
     }
 
-    // 3. Start Clock
     pid_t clk_pid = fork();
     if (clk_pid == 0) {
         execl("./clk.out", "clk.out", NULL);
         exit(1);
     }
 
-    sleep(1); 
+    // THE TIME FIX: We removed sleep(1) here so the OS boots instantly at Time 1!
 
-    // 4. Start Scheduler
     pid_t sched_pid = fork();
     if (sched_pid == 0) {
         char countStr[10], qStr[10], algoStr[10];
         sprintf(countStr, "%d", count);
         sprintf(qStr, "%d", quantum);
         sprintf(algoStr, "%d", algo);
-        // Pass algo, count, and quantum to the scheduler
         execl("./scheduler.out", "scheduler.out", algoStr, countStr, qStr, NULL);
         exit(1);
     }
 
-    // --- PARENT ---
     initClk(); 
     key_t key_id = ftok("keyfile", 65);
     int msgq_id = msgget(key_id, 0666 | IPC_CREAT);
 
-    // 5. Send processes
     int current_p = 0;
     while (current_p < count) {
         if (getClk() >= pTable[current_p].arrival) {
@@ -90,7 +89,7 @@ int main(int argc, char * argv[]) {
     int status;
     waitpid(sched_pid, &status, 0); 
     
-    free(pTable); // Clean memory
+    free(pTable); 
     clearResources(0);
     return 0;
 }
