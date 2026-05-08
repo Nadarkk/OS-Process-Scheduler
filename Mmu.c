@@ -1,4 +1,5 @@
 #include "headers.h"
+#include "scheduler.c"
 extern struct Frame RAM[NUM_FRAMES];
 extern int  allocateFrame(void);
 extern int  NRUvictim(void);
@@ -133,7 +134,8 @@ int handleAccess(struct PCB* pcb, int virtualAddr, int isWrite, int currentTime)
     if (victimWritten)
         diskTicks += DISK_ACCESS_TIME;
 
-    int diskPage = pcb->base + vPage;
+    //int diskPage = pcb->base + vPage; 
+    int diskPage = vPage; //temporary 3shan a test dont forget!!!!!!
 
     updateFrameInfo(frame, pcb->id, vPage, false, pte);
 

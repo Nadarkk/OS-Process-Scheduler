@@ -40,12 +40,11 @@ int main(int argc, char * argv[]) {
     }
     fclose(file);
 
-    // 2. Ask user for algorithm and parameters
     int algo, quantum = 0, M=0, N=0;
     printf("--- OS Process Scheduler ---\n1. HPF\n2. RR\n3. 2-CPUs FCFS \nChoose Algorithm: ");
     if(scanf("%d", &algo) != 1) exit(1);
     
-    if (algo == 2) {
+     if (algo == 2) {
         printf("Enter Time Quantum: ");
         if(scanf("%d", &quantum) != 1 ) exit(1);
         while(quantum<1){
@@ -53,7 +52,6 @@ int main(int argc, char * argv[]) {
             if(scanf("%d", &quantum) != 1 ) exit(1);
         }
     }
-
     else if(algo==3){
         printf("Enter threshold (M): \n");
         if(scanf("%d", &M) != 1 ) exit(1);
@@ -68,12 +66,12 @@ int main(int argc, char * argv[]) {
             if(scanf("%d", &N) != 1 ) exit(1);}
     }
 
+    
     pid_t clk_pid = fork();
     if (clk_pid == 0) {
         execl("./clk.out", "clk.out", NULL);
         exit(1);
     }
-    initClk(); 
 
     // THE TIME FIX: We removed sleep(1) here so the OS boots instantly at Time 1!
 
@@ -81,8 +79,8 @@ int main(int argc, char * argv[]) {
     if (sched_pid == 0) {
         char countStr[10], qStr[10], algoStr[10], nStr[10], mStr[10];
         sprintf(countStr, "%d", count);
-        sprintf(qStr,"%d", quantum);
-        sprintf(algoStr,"%d", algo);
+        sprintf(qStr, "%d", quantum);
+        sprintf(algoStr, "%d", algo);
         sprintf(nStr,"%d", N);
         sprintf(mStr,"%d", M);
         // Pass algo, count, quantum, N, M based on algorithm to the scheduler
@@ -95,22 +93,24 @@ int main(int argc, char * argv[]) {
             }
             exit(1);
     }
-    initClk(); 
-    // --- PARENT ---
 
+    initClk(); 
     key_t key_id = ftok("keyfile", 65);
     int msgq_id = msgget(key_id, 0666 | IPC_CREAT);
 
     int current_p = 0;
     while (current_p < count) {
-        while (getClk() < pTable[current_p].arrival);  // busy-wait until exact tick
-        struct msgbuff message;
-        message.mtype= 1;
-        message.pProcess = pTable[current_p];
-        if(msgsnd(msgq_id, &message, sizeof(message.pProcess), !IPC_NOWAIT) != -1) {
-            printf("\033[0;36m[Generator]\033[0m Sent Process %d at time %d\n", pTable[current_p].id, getClk());
-            current_p++;
+        if (getClk() >= pTable[current_p].arrival) {
+            struct msgbuff message;
+            message.mtype = 1;
+            message.pProcess = pTable[current_p];
+            
+            if(msgsnd(msgq_id, &message, sizeof(message.pProcess), !IPC_NOWAIT) != -1) {
+                printf("\033[0;36m[Generator]\033[0m Sent Process %d at time %d\n", pTable[current_p].id, getClk());
+                current_p++;
+            }
         }
+        usleep(50000); 
     }
 
     int status;

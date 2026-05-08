@@ -155,7 +155,7 @@ struct PCB* remove_by_id(int core, int id) {
 int main(int argc, char * argv[]) {
     initClk();
     initMemory(); 
-    memLog = fopen("memory.log", "w");
+    //memLog = fopen("memory.log", "w"); //commented for now because of error don't forget to edit!!
     algo = atoi(argv[1]);
     total_count = atoi(argv[2]);
     quantum = atoi(argv[3]);
