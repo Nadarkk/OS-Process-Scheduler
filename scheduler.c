@@ -1,6 +1,12 @@
 #include "headers.h"
 #include <math.h>
 
+/* Person 2's MMU functions */
+int  initProcess(struct PCB* pcb, int base, int limit);
+int  handleAccess(struct PCB* pcb, int virtualAddr, int isWrite, int currentTime);
+void freeProcessMemory(struct PCB* pcb);
+extern FILE* memLog; 
+
 struct PCB {
     int id; int arrival; int runtime; int priority;
     int remainingTime; int waitingTime; int lastStop;
@@ -149,7 +155,7 @@ struct PCB* remove_by_id(int core, int id) {
 int main(int argc, char * argv[]) {
     initClk();
     initMemory(); 
-    
+    memLog = fopen("memory.log", "w");
     algo = atoi(argv[1]);
     total_count = atoi(argv[2]);
     quantum = atoi(argv[3]);
