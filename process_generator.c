@@ -40,7 +40,7 @@ int main(int argc, char * argv[]) {
     }
     fclose(file);
 
-    int algo, quantum = 0, M=0, N=0;
+    int algo, quantum = 0, M=0, N=0, k=0;
     printf("--- OS Process Scheduler ---\n1. HPF\n2. RR\n3. 2-CPUs FCFS \nChoose Algorithm: ");
     if(scanf("%d", &algo) != 1) exit(1);
     
@@ -50,6 +50,11 @@ int main(int argc, char * argv[]) {
         while(quantum<1){
             printf("Invalid Quantum, re-enter a positive number: \n");
             if(scanf("%d", &quantum) != 1 ) exit(1);
+        }
+        printf("Enter k: ");
+        while(k<1){
+            printf("Invalid valeu for k, re-enter a positive number: \n");
+            if(scanf("%d", &k) != 1 ) exit(1);
         }
     }
     else if(algo==3){
