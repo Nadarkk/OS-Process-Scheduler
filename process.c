@@ -28,7 +28,7 @@ int main(int argc, char * argv[]) {
 #include "headers.h"
 
 int main(int argc, char * argv[]) {
-    // 1. Connect to the clock
+    
     initClk();
     
     if (argc < 2) return 1;
