@@ -19,13 +19,12 @@ int main(int argc, char * argv[]) {
 
     int count = 0;
     char line[100];
-    int t1, t2, t3, t4;
+    int t1, t2, t3, t4, t5, t6;
     
-    // BULLETPROOF COUNTING: Ignores empty lines at the bottom of the file!
     while (fgets(line, sizeof(line), file)) {
         if (line[0] == '#') continue;
-        if (sscanf(line, "%d %d %d %d", &t1, &t2, &t3, &t4) == 4) {
-            count++;
+        if (sscanf(line, "%d %d %d %d %d %d", &t1, &t2, &t3, &t4, &t5, &t6) == 6) {
+            count++; 
         }
     }
     rewind(file);
@@ -34,17 +33,17 @@ int main(int argc, char * argv[]) {
     int i = 0;
     while (fgets(line, sizeof(line), file)) {
         if (line[0] == '#') continue;
-        if (sscanf(line, "%d %d %d %d", &pTable[i].id, &pTable[i].arrival, &pTable[i].runtime, &pTable[i].priority) == 4) {
+        if (sscanf(line, "%d %d %d %d %d %d", &pTable[i].id, &pTable[i].arrival, &pTable[i].runtime, &pTable[i].priority, &pTable[i].base, &pTable[i].limit) == 6) {
             i++;
         }
     }
     fclose(file);
 
     int algo, quantum = 0, M=0, N=0, k=0;
-    printf("--- OS Process Scheduler ---\n1. HPF\n2. RR\n3. 2-CPUs FCFS \nChoose Algorithm: ");
-    if(scanf("%d", &algo) != 1) exit(1);
-    
-     if (algo == 2) {
+    //printf("--- OS Process Scheduler ---\n1. HPF\n2. RR\n3. 2-CPUs FCFS \nChoose Algorithm: ");
+    //if(scanf("%d", &algo) != 1) exit(1);
+    algo=2; //hardcoded into RR for phase 2
+    if (algo == 2) {
         printf("Enter Time Quantum: ");
         if(scanf("%d", &quantum) != 1 ) exit(1);
         while(quantum<1){
@@ -52,24 +51,25 @@ int main(int argc, char * argv[]) {
             if(scanf("%d", &quantum) != 1 ) exit(1);
         }
         printf("Enter k: ");
+        if(scanf("%d", &k) != 1 ) exit(1);
         while(k<1){
-            printf("Invalid valeu for k, re-enter a positive number: \n");
+            printf("Invalid value for k, re-enter a positive number: \n");
             if(scanf("%d", &k) != 1 ) exit(1);
         }
     }
-    else if(algo==3){
-        printf("Enter threshold (M): \n");
-        if(scanf("%d", &M) != 1 ) exit(1);
-        while(M<1){
-            printf("Invalid threshold, re-enter a positive number: \n");
-            if(scanf("%d", &M) != 1 ) exit(1);}
+    // else if(algo==3){
+    //     printf("Enter threshold (M): \n");
+    //     if(scanf("%d", &M) != 1 ) exit(1);
+    //     while(M<1){
+    //         printf("Invalid threshold, re-enter a positive number: \n");
+    //         if(scanf("%d", &M) != 1 ) exit(1);}
         
-        printf("Enter number of clock cycles to check after (N): \n");
-        if(scanf("%d", &N) != 1 ) exit(1);
-        while(N<1){
-            printf("Invalid number, re-enter a positive number: \n");
-            if(scanf("%d", &N) != 1 ) exit(1);}
-    }
+    //     printf("Enter number of clock cycles to check after (N): \n");
+    //     if(scanf("%d", &N) != 1 ) exit(1);
+    //     while(N<1){
+    //         printf("Invalid number, re-enter a positive number: \n");
+    //         if(scanf("%d", &N) != 1 ) exit(1);}
+    // }
 
     
     pid_t clk_pid = fork();
@@ -82,21 +82,15 @@ int main(int argc, char * argv[]) {
 
     pid_t sched_pid = fork();
     if (sched_pid == 0) {
-        char countStr[10], qStr[10], algoStr[10], nStr[10], mStr[10];
+        char countStr[10], qStr[10], algoStr[10], nStr[10], mStr[10], kStr[10];
+        sprintf(algoStr, "%d", 2); //hardcoded into 2 for phase 2
         sprintf(countStr, "%d", count);
         sprintf(qStr, "%d", quantum);
-        sprintf(algoStr, "%d", algo);
-        sprintf(nStr,"%d", N);
-        sprintf(mStr,"%d", M);
-        // Pass algo, count, quantum, N, M based on algorithm to the scheduler
-            if (algo == 3) {
-                execl("./scheduler2cpu.out", "scheduler2cpu.out",
-                    algoStr, countStr, nStr, mStr, NULL);
-            } else {
-                execl("./scheduler.out", "scheduler.out",
-                    algoStr, countStr, qStr, NULL);
-            }
-            exit(1);
+        sprintf(nStr, "%d", N);
+        sprintf(mStr, "%d", M);
+        sprintf(kStr, "%d", k);
+        execl("./scheduler.out", "scheduler.out", algoStr, countStr, qStr, kStr, NULL);
+        exit(1);
     }
 
     initClk(); 

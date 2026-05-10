@@ -1,12 +1,24 @@
 #include "headers.h"
-#include "scheduler.c"
 extern struct Frame RAM[NUM_FRAMES];
 extern int  allocateFrame(void);
 extern int  NRUvictim(void);
 extern void updateFrameInfo(int frameIndex, int pid, int vPage,
                             bool isPT, struct PTE* ptePtr);
 
-FILE* memLog = NULL;
+void printBinary(FILE* f, int num) {
+    if (num == 0) { fprintf(f, "0"); return; }
+    char buf[32];
+    int i = 0;
+    while (num > 0) {
+        buf[i++] = '0' + (num % 2);
+        num /= 2;
+    }
+    // print reversed
+    for (int j = i - 1; j >= 0; j--)
+        fprintf(f, "%c", buf[j]);
+}
+
+
 static int getOrEvictFrame(int* victimWasWritten)
 {
     *victimWasWritten = 0;
@@ -47,7 +59,7 @@ static int getOrEvictFrame(int* victimWasWritten)
     return frame;
 }
 
-int initProcess(struct PCB* pcb, int base, int limit)
+int initProcess(struct PCB* pcb, int base, int limit, int currentTime)
 {
     int ptFrame = allocateFrame();
     if (ptFrame == -1) {
@@ -61,6 +73,7 @@ int initProcess(struct PCB* pcb, int base, int limit)
     RAM[ptFrame].virtualPage = -1;
     RAM[ptFrame].isPageTable = true;
     RAM[ptFrame].mappedPTE = NULL;
+    if (memLog) fprintf(memLog, "Free Physical page %d allocated\n", ptFrame); 
 
     pcb->pageTableFrame = ptFrame;
 
@@ -90,17 +103,22 @@ int initProcess(struct PCB* pcb, int base, int limit)
 
     if (memLog)
         fprintf(memLog,
-                "At time 0 disk address %d for process %d is loaded into memory page %d.\n",
-                diskPage, pcb->id, dataFrame);
+                "At time %d disk address %d for process %d is loaded into memory page %d.\n",
+                currentTime, diskPage, pcb->id, dataFrame);
 
     return 0;
 }
 
 int handleAccess(struct PCB* pcb, int virtualAddr, int isWrite, int currentTime)
 {
+    
 
     int vPage = virtualAddr / PAGE_SIZE;
 
+    if (vPage >= pcb->limit) {
+        fprintf(stderr, "[MMU] Invalid page access pid=%d\n", pcb->id);
+        return 0;
+    }   
     if (pcb->pageTable == NULL) {
         fprintf(stderr, "[MMU] pid %d has no page table! (VA=%d)\n",
                 pcb->id, virtualAddr);
@@ -118,10 +136,10 @@ int handleAccess(struct PCB* pcb, int virtualAddr, int isWrite, int currentTime)
         return 0;
     }
 
-    if (memLog)
-        fprintf(memLog,
-                "PageFault upon VA %d from process %d\n",
-                virtualAddr, pcb->id);
+    //if (memLog)
+        // fprintf(memLog,
+        //         "PageFault upon VA %d from process %d\n",
+        //         virtualAddr, pcb->id);
 
     int victimWritten = 0;
     int frame = getOrEvictFrame(&victimWritten);
@@ -134,15 +152,14 @@ int handleAccess(struct PCB* pcb, int virtualAddr, int isWrite, int currentTime)
     if (victimWritten)
         diskTicks += DISK_ACCESS_TIME;
 
-    //int diskPage = pcb->base + vPage; 
-    int diskPage = vPage; //temporary 3shan a test dont forget!!!!!!
+    int diskPage = pcb->base + vPage; 
 
     updateFrameInfo(frame, pcb->id, vPage, false, pte);
 
-    if (memLog)
-        fprintf(memLog,
-                "At time %d disk address %d for process %d is loaded into memory page %d.\n",
-                currentTime, diskPage, pcb->id, frame);
+        // if (memLog)
+        //     fprintf(memLog,
+        //             "At time %d disk address %d for process %d is loaded into memory page %d.\n",
+        //             currentTime, diskPage, pcb->id, frame);
 
 
     pte->referenced = true;
